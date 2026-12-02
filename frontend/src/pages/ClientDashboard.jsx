@@ -541,16 +541,20 @@ export default function ClientDashboard({ user, t, isPaid }) {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.75rem" }}>
                   <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
                     <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-muted)" }}>篩選標的：</span>
-                    {["ALL", "TW", "US"].map(m => (
-                      <button
-                        key={m}
-                        className={`btn ${marketFilter === m ? "btn-black" : "btn-outline"}`}
-                        style={{ padding: "0.25rem 0.75rem", fontSize: "0.78rem", borderRadius: "1rem" }}
-                        onClick={() => setMarketFilter(m)}
-                      >
-                        {m === "ALL" ? `全部 (${allSymbols.length})` : m === "TW" ? "台股 (31)" : "美股 (18)"}
-                      </button>
-                    ))}
+                    {["ALL", "TW", "US"].map(m => {
+                      const twCnt = allSymbols.filter(s => /^\d+$/.test(s)).length;
+                      const usCnt = allSymbols.length - twCnt;
+                      return (
+                        <button
+                          key={m}
+                          className={`btn ${marketFilter === m ? "btn-black" : "btn-outline"}`}
+                          style={{ padding: "0.25rem 0.75rem", fontSize: "0.78rem", borderRadius: "1rem" }}
+                          onClick={() => setMarketFilter(m)}
+                        >
+                          {m === "ALL" ? `全部 (${allSymbols.length})` : m === "TW" ? `台股 (${twCnt})` : `美股 (${usCnt})`}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* 搜尋標的 */}
@@ -875,16 +879,17 @@ export default function ClientDashboard({ user, t, isPaid }) {
                 color: "var(--text-muted)", marginBottom: "1rem", lineHeight: 1.7
               }}>
                 📌 委託狀態說明：
-                &nbsp;<strong style={{ color: "#22c55e" }}>✅ PendingSubmit</strong> = 委託已成功送出（Shioaji 撮合系統受理中）；
-                &nbsp;<strong style={{ color: "#ef4444" }}>❌ Failed</strong> = 委託失敗（通常因非交易時間、價格超出漲跌停限制或週末執行）。
-                有 order_id 的委託表示已確實進入證券系統。
+                &nbsp;<strong style={{ color: "#22c55e" }}>✅ PendingSubmit / Submitted</strong> = 委託已成功送出（Shioaji 撮合系統受理中）；
+                &nbsp;<strong style={{ color: "#ef4444" }}>❌ Failed</strong> = 委託失敗（通常因非交易時間、無庫存賣出或漲跌停限制）。
+                <br />
+                ℹ️ 美股標的受限於永豐金 Shioaji API 僅支援台灣市場，系統每日 05:15 僅於「K線訊號對照」同步美股 LVIS V2 策略訊號，不產生美股委託單；台股上櫃 (.TWO) 標的於模擬模式下亦僅同步訊號。
               </div>
 
               {visibleOrders.length === 0 ? (
                 <div className="empty-state" style={{ padding: "3rem", textAlign: "center" }}>
                   <p style={{ margin: 0, color: "var(--text-muted)" }}>
                     尚無委託紀錄（已重置或等待排程執行）。
-                    每日收盤後（13:35 台股 / 04:10 美股）系統將自動依策略訊號執行委託。
+                    週一～五 13:25 台股最新 K 棒出現新訊號時，系統將自動依策略執行委託（05:15 同步美股訊號）。
                   </p>
                 </div>
               ) : (
@@ -919,7 +924,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
                           // 判斷真實委託狀態
                           const rawStatus = o.status || '';
                           const isFailed = rawStatus.includes('Failed') || rawStatus.includes('failed') || (!o.order_id && rawStatus !== '');
-                          const isPending = rawStatus.includes('PendingSubmit');
+                          const isAccepted = rawStatus.includes('PendingSubmit') || rawStatus.includes('Submitted') || rawStatus.includes('Filled');
                           const hasOrderId = o.order_id && o.order_id.length > 0;
                           return (
                             <tr key={o.id || idx}>
@@ -958,16 +963,16 @@ export default function ClientDashboard({ user, t, isPaid }) {
                                     display: "inline-flex", alignItems: "center", gap: "0.25rem",
                                     padding: "0.2rem 0.6rem", borderRadius: 999, fontSize: "0.75rem",
                                     background: "rgba(239,68,68,0.12)", color: "#ef4444", fontWeight: 700
-                                  }} title="委託失敗：通常因非交易時間、價格超出漲跌停限制或週末執行">
+                                  }} title="委託失敗：通常因非交易時間、無庫存賣出、價格超出漲跌停限制">
                                     ❌ 委託失敗
                                   </span>
-                                ) : isPending ? (
+                                ) : isAccepted ? (
                                   <span style={{
                                     display: "inline-flex", alignItems: "center", gap: "0.25rem",
                                     padding: "0.2rem 0.6rem", borderRadius: 999, fontSize: "0.75rem",
                                     background: "rgba(34,197,94,0.12)", color: "#22c55e", fontWeight: 700
                                   }} title="委託已成功送出，Shioaji 模擬環境受理中">
-                                    ✅ 委託送出
+                                    ✅ {rawStatus.includes('Filled') ? '已成交' : '委託送出'}
                                   </span>
                                 ) : (
                                   <span style={{
@@ -1046,7 +1051,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ fontSize: "0.88rem", fontWeight: 500 }}>自動排程時間：</span>
-                  <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>週一～五 13:35（台股） / 04:10（美股）</span>
+                  <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>週一～五 13:25（台股下單） / 05:15（美股訊號同步）</span>
                 </div>
               </div>
             </div>
@@ -1239,7 +1244,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
                 </div>
                 <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
                   <li><strong>如何取得 API 金鑰：</strong> 請至永豐金證券官網申請 Python API 權限（<a href="https://sinotrade.github.io/" target="_blank" rel="noreferrer" style={{ color: "var(--accent)", textDecoration: "underline" }}>官方說明連結</a>）。</li>
-                  <li><strong>CA 憑證認證：</strong> 下載的 <code>Sinopac.pfx</code> 憑證檔請妥善保管，或聯絡系統管理員協助配置於獨立交易安全環境。</li>
+                  <li><strong>CA 憑證認證：</strong> 下載的 <code>Sinopac.pfx</code> 憑證檔請交由系統管理員配置於後端安全執行環境（<code>server/.env</code>），前端網頁不儲存亦不傳輸 <code>.pfx</code> 憑證本體。</li>
                   <li><strong>隨時切換：</strong> 您可以隨時在此切換「模擬」或「真實下單」，若暫時想停止自動下單，切換為模擬模式即可，不會動用真實資金。</li>
                 </ul>
               </div>
@@ -1290,10 +1295,11 @@ function generateCandlesAndMarkers(symbol, symSignals = [], symOrders = [], real
   const priceAnchors = [];
 
   for (const s of symSignals) {
-    if (s.price && s.timestamp) {
+    const rawDate = s.bar_date || s.timestamp;
+    if (s.price && rawDate) {
       priceAnchors.push({
         price: Number(s.price),
-        time: Math.floor(new Date(s.timestamp).getTime() / 1000),
+        time: Math.floor(new Date(rawDate).getTime() / 1000),
         type: s.type,
         comment: s.comment,
         isEntry: s.type?.includes('ENTRY') || s.type?.includes('SCALE') || s.type?.includes('TAKEOVER'),

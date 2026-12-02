@@ -224,7 +224,7 @@ const AdminDashboard = ({ user, t }) => {
 
                               {u.isPaid ? (
                                 (simOrders || []).length === 0 ? (
-                                  <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>排程掃描等待觸發中（每日 13:35 台股 / 04:10 美股自動執行）</p>
+                                  <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>排程掃描等待觸發中（週一～五 13:25 台股 / 05:15 美股自動執行；美股僅同步策略訊號）</p>
                                 ) : (
                                   <div className="orders-table mini" style={{ marginTop: '0.5rem' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
@@ -238,7 +238,7 @@ const AdminDashboard = ({ user, t }) => {
                                         {simOrders.slice(0, 12).map((o, i) => {
                                           const rawStatus = o.status || '';
                                           const isFailed = rawStatus.includes('Failed') || rawStatus.includes('failed') || (!o.order_id && rawStatus !== '');
-                                          const isPending = rawStatus.includes('PendingSubmit');
+                                          const isAccepted = rawStatus.includes('PendingSubmit') || rawStatus.includes('Submitted') || rawStatus.includes('Filled');
                                           return (
                                             <tr key={i}>
                                               <td style={{ fontSize: '0.75rem' }}>{new Date(o.timestamp).toLocaleString('zh-TW')}</td>
@@ -259,8 +259,10 @@ const AdminDashboard = ({ user, t }) => {
                                               <td>
                                                 {isFailed ? (
                                                   <span style={{ color: '#ef4444', fontSize: '0.75rem', fontWeight: 700 }}>❌ 失敗</span>
-                                                ) : isPending ? (
-                                                  <span style={{ color: '#22c55e', fontSize: '0.75rem', fontWeight: 700 }}>✅ 送出</span>
+                                                ) : isAccepted ? (
+                                                  <span style={{ color: '#22c55e', fontSize: '0.75rem', fontWeight: 700 }}>
+                                                    ✅ {rawStatus.includes('Filled') ? '成交' : '已受理'}
+                                                  </span>
                                                 ) : (
                                                   <span style={{ fontSize: '0.75rem' }}>{rawStatus.replace('OrderStatus.', '')}</span>
                                                 )}

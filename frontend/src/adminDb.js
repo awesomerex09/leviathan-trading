@@ -109,7 +109,21 @@ export async function adminDbUpdateStrategyParams(params) {
 export async function adminDbGetAllUsers() {
   assertAdmin();
   const snap = await getDocs(collection(db, 'users'));
-  return snap.docs.map(d => ({ uid: d.id, ...d.data(), orders: [] }));
+  return snap.docs.map(d => {
+    const data = d.data() || {};
+    // 嚴格剝除個資與券商機密憑證欄位（身分證、API Key、Secret、CA 密碼），不回傳給管理端前端記憶體
+    return {
+      uid: d.id,
+      email: data.email || '',
+      isPaid: Boolean(data.isPaid),
+      isActive: Boolean(data.isActive),
+      trading_mode: data.trading_mode || 'simulation',
+      hasCredentials: Boolean(data.shioaji_api_key || data.api_key_enc),
+      orders_cleared_at: data.orders_cleared_at || null,
+      updated_at: data.updated_at || null,
+      orders: [],
+    };
+  });
 }
 
 export async function adminDbSetUserActive(uid, isActive) {

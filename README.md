@@ -17,11 +17,11 @@
 │   ├── .env                   API 金鑰（機密）
 │   └── Sinopac.pfx            永豐金 CA 憑證（真實下單用）
 ├── Windows Task Scheduler
-│   ├── LVIS_TW_DailyStockScan  週一～五 13:35（台股收盤後）
-│   └── LVIS_US_DailyStockScan  週一～五 04:10（美股收盤後）
+│   ├── LVIS_TW_DailyStockScan  週一～五 13:25（台股收盤前）
+│   └── LVIS_US_DailyStockScan  週一～五 05:15（美股收盤後，涵蓋冬/夏令）
 └── 寫入 Firestore（Firebase）
-    ├── signals/           策略訊號
-    ├── sim_orders/        Shioaji 委託記錄（模擬/真實）
+    ├── signals/           策略訊號（依觸發日期 bar_date 去重）
+    ├── sim_orders/        Shioaji 委託記錄（模擬/真實，僅台股）
     ├── price_data/        真實 OHLC 日線（yfinance 同步）
     ├── failed_orders/     失敗委託（補單追蹤，前端不可見）
     └── watchlist/config   49 個監控標的
@@ -59,16 +59,19 @@ GitHub Pages（公開前端）
 
 | 任務名稱 | 執行時間（台北） | 特性設定 | 說明 |
 |----------|-----------------|---------|------|
-| `LVIS_TW_DailyStockScan` | 每日 **13:25** | `StartWhenAvailable=true` | 台股盤前 5 分鐘啟動，合約下載（~60s）後約 13:27 下單，在 13:30 收盤前完成 |
-| `LVIS_US_DailyStockScan` | 每日 **04:10** | `StartWhenAvailable=true` | 美股收盤掃描，若遇休眠錯過，開機後自動立即補跑 |
+| `LVIS_TW_DailyStockScan` | 每日 **13:25** | `StartWhenAvailable=true`, `WakeToRun=true` | 台股收盤前 5 分鐘啟動，合約下載（~60s）後約 13:27 下單，在 13:30 收盤前完成 |
+| `LVIS_US_DailyStockScan` | 每日 **05:15** | `StartWhenAvailable=true`, `WakeToRun=true` | 美股收盤掃描（兼顧冬令 05:00 / 夏令 04:00 收盤），僅更新策略訊號與 OHLC（Shioaji 不支援美股下單） |
 
-> ⚠️ **排程時間說明（2026-11-23 更新）**：台股排程從原本 13:35（盤後）改為 **13:25（盤前）**，原因是 Shioaji 合約下載（`fetch_contracts`）耗時約 60 秒，若 13:35 啟動，實際下單時間已超過 13:30 收盤，Shioaji 模擬環境會拒絕所有 ROD 委託。現改為 13:25 啟動確保下單在 13:33 緩衝截止前完成。
+> ⚠️ **排程時間說明（2026-12-02 更新）**：
+> - **台股 13:25**：避免合約下載耗時後超過 13:30 收盤被拒單。
+> - **美股 05:15**：美國冬令標準時間（EST）收盤為台北時間 **05:00**，原 04:10 執行時美股尚未收盤導致最後一根日 K 為未完成資料，現改為 **05:15** 以涵蓋全年冬夏令收盤後數據；且 `--market US` 已跳過 Shioaji 合約下載，執行更快速純淨。
 
 **排程保護策略：**
-1. **防錯過補發（StartWhenAvailable）**：解決先前 Windows `Interactive only` 模式因鎖屏或睡眠而靜默跳過的問題，只要電腦開機即刻補跑。
-2. **下單時間防呆**：STEP 5 下單前確認目前時間 ≤ 13:33，超過則自動跳過並寫入 `failed_orders` 補單佇列，下個交易日補單。
-3. **週末休市防呆**：週六與週日自動過濾向券商送出重複/無效委託，僅同步日線快取與計算訊號；支援 `--force` 參數供測試時強制送單。
-4. **電池與電源優化**：移除了筆電電池限制（`StopIfGoingOnBatteries=false`），不論插電或使用電池均穩定運行。
+1. **防錯過補發（StartWhenAvailable）與喚醒執行（WakeToRun）**：電腦睡眠時可自動喚醒，關機/重開登入後未執行的排程會自動補跑。
+2. **新訊號才下單 + 同日防重複（2026-12-02 強化）**：`LVISStrategy` 為每筆訊號記錄真實 `bar_date`，僅當「最新 K 棒剛觸發新訊號」且 Firestore 尚無同日同標的委託時才送單，徹底杜絕歷史舊訊號每日重複下單。
+3. **下單前狀態同步與時間防呆**：STEP 5 下單前確認目前時間 ≤ 13:33；STEP 7 呼叫 `api.update_status()` 回寫真實券商狀態（`Submitted` / `Failed`）至 `sim_orders`，避免前端停在過時的 `PendingSubmit`。
+4. **週末休市防呆**：週六與週日自動過濾向券商送出重複委託，僅同步日線快取與計算訊號；支援 `--force` 與 `--dry-run` 參數。
+5. **電池、電源與日誌輪替**：移除筆電電池限制（`StopIfGoingOnBatteries=false`），且 `.bat` 在日誌超過 5 MB 時自動備份輪替（`.log.bak`）。
 
 **執行流程：**
 1. 13:25 啟動 `run_simulation.py --market TW`
@@ -221,14 +224,26 @@ pip install -r requirements.txt
 python run_simulation.py   # 手動測試
 ```
 
-### 工作排程器（一次性設定）
+### 工作排程器與電腦重開機維運指南
+
+**1. 需要全程開機或開著 Agent 嗎？**
+- **完全不需要開著 Antigravity Agent**：本系統由本機 Windows 工作排程器與獨立 Python 腳本自動運行，不需要開啟任何 AI Agent、VS Code 或終端機。
+- **關於電腦開關機與重開機**：
+  - 本機前端網頁部署於 GitHub Pages，後端沒有常駐伺服器，而是採用 **「定時排程觸發」**（週一～五 **13:25 台股**、**05:15 美股**）。
+  - 目前排程使用 Windows 登入工作階段（`Interactive`），插電時系統已設為不自動睡眠且啟用 `WakeToRun=true`。
+  - **若因 Windows Update 自動重開或異常斷電而停在登入畫面**：排程會在您**登入 Windows 桌面後**由 `StartWhenAvailable` 自動觸發補跑（若已超過 13:33 則僅更新 K 線與訊號、不送逾期委託，待隔日補單）。
+
+**2. 下次重開電腦怎麼開啟系統？**
+1. **只要正常登入 Windows 桌面即可**，無需手動啟動任何常駐程式（Task Scheduler 會自動接手）。
+2. 若想一鍵檢查排程與最近執行結果（或手動補跑），雙擊專案根目錄的本機工具 **`run_check_system.bat`** 即可查看狀態、logs 與執行演練測試（`--dry-run`）。
+
 ```cmd
 # 查詢現有任務
 schtasks /query /tn "LVIS_TW_DailyStockScan" /fo LIST
 schtasks /query /tn "LVIS_US_DailyStockScan" /fo LIST
 
-# 手動觸發測試
-schtasks /run /tn "LVIS_TW_DailyStockScan"
+# 手動測試演練（不送委託、不改 Firestore）
+cd server && python run_simulation.py --market ALL --dry-run
 ```
 
 ---
@@ -247,7 +262,8 @@ schtasks /run /tn "LVIS_TW_DailyStockScan"
 | `failed_orders/` | ❌ 完全禁止 | 後端 Admin SDK 限定 |
 
 ### 用戶資料保護
-- API 金鑰（Shioaji）以 AES-256-CBC 加密存入 Firestore，解密僅在後端進行
+- 管理後台 `adminDbGetAllUsers()` 已嚴格剝除 `shioaji_api_key`、`shioaji_secret_key`、`person_id`、`ca_password` 等機密與個資欄位，管理端瀏覽器不會載入用戶憑證
+- API 金鑰（Shioaji）加密存取支援由 `server/firebase_client.py` 以 AES-256-CBC 處理，`Sinopac.pfx` 憑證僅存放於本機 `server/`
 - `isPaid` / `isActive` 只有 Admin 能修改，用戶無法自行升級
 - `failed_orders` 前端完全不可讀取（規則層硬性拒絕）
 
@@ -263,10 +279,11 @@ schtasks /run /tn "LVIS_TW_DailyStockScan"
 | `serviceAccountKey.json` | Firebase Admin SDK 金鑰 |
 | `v6.txt` | Pine Script 策略原始碼 |
 | `list.txt` | 自定義標的清單 |
+| `*.bat` / `logs/` | 本機路徑腳本與執行日誌 |
 | `firebase.json` / `.firebaserc` | Firebase 本地設定 |
 
 已在 `.gitignore` 中排除，請勿手動 `git add` 上述檔案。
 
 ---
 
-*Last updated: 2026-11-08*
+*Last updated: 2026-12-02*
