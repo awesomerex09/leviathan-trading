@@ -119,6 +119,12 @@ export async function adminDbGetAllUsers() {
       isActive: Boolean(data.isActive),
       trading_mode: data.trading_mode || 'simulation',
       hasCredentials: Boolean(data.shioaji_api_key || data.api_key_enc),
+      risk_config: data.risk_config ? {
+        total_capital: data.risk_config.total_capital,
+        allow_odd_lot: data.risk_config.allow_odd_lot,
+        existing_position_mode: data.risk_config.existing_position_mode,
+        initial_holdings_count: Array.isArray(data.risk_config.initial_holdings) ? data.risk_config.initial_holdings.length : 0,
+      } : null,
       orders_cleared_at: data.orders_cleared_at || null,
       updated_at: data.updated_at || null,
       orders: [],

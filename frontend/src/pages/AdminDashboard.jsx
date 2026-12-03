@@ -237,8 +237,10 @@ const AdminDashboard = ({ user, t }) => {
                                       <tbody>
                                         {simOrders.slice(0, 12).map((o, i) => {
                                           const rawStatus = o.status || '';
-                                          const isFailed = rawStatus.includes('Failed') || rawStatus.includes('failed') || (!o.order_id && rawStatus !== '');
+                                          const isBlocked = rawStatus.includes('Blocked');
+                                          const isFailed = !isBlocked && (rawStatus.includes('Failed') || rawStatus.includes('failed') || (!o.order_id && rawStatus !== ''));
                                           const isAccepted = rawStatus.includes('PendingSubmit') || rawStatus.includes('Submitted') || rawStatus.includes('Filled');
+                                          const unitLabel = o.unit || (o.order_lot === 'IntradayOdd' ? '股' : (o.market === 'TW' || o.symbol?.match(/^\d+$/) ? '張' : '股'));
                                           return (
                                             <tr key={i}>
                                               <td style={{ fontSize: '0.75rem' }}>{new Date(o.timestamp).toLocaleString('zh-TW')}</td>
@@ -254,10 +256,12 @@ const AdminDashboard = ({ user, t }) => {
                                                 </span>
                                               </td>
                                               <td>{o.price?.toLocaleString()}</td>
-                                              <td>{o.qty} {o.market === 'TW' || o.symbol?.match(/^\d+$/) ? '張' : '股'}</td>
+                                              <td>{o.qty} {unitLabel}</td>
                                               <td><code style={{ fontSize: '0.75rem' }}>{o.order_id || '無單號'}</code></td>
                                               <td>
-                                                {isFailed ? (
+                                                {isBlocked ? (
+                                                  <span style={{ color: '#f59e0b', fontSize: '0.75rem', fontWeight: 700 }} title={o.block_reason || ''}>🛡️ 擋單</span>
+                                                ) : isFailed ? (
                                                   <span style={{ color: '#ef4444', fontSize: '0.75rem', fontWeight: 700 }}>❌ 失敗</span>
                                                 ) : isAccepted ? (
                                                   <span style={{ color: '#22c55e', fontSize: '0.75rem', fontWeight: 700 }}>
