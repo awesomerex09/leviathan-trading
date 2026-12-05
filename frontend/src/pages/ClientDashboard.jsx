@@ -331,6 +331,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
     }
 
     let cash = budgetCap;
+    let minCash = budgetCap;
     let initialCostTotal = 0;
     const positions = {};
 
@@ -376,6 +377,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
         positions[symbol].totalCost += orderCost;
         positions[symbol].lastPrice = price;
         cash -= orderCost;
+        if (cash < minCash) minCash = cash;
         if (oTwDate === todayTwDate) todayBuyTwd += orderCost;
       } else if (type && (type.includes("EXIT") || type.includes("SELL"))) {
         const pos = positions[symbol];
@@ -435,6 +437,8 @@ export default function ClientDashboard({ user, t, isPaid }) {
     const totalPnl = realPnl + unrealPnl;
     const totalEquity = cash + totalPositionValue;
     const startBase = budgetCap + initialCostTotal;
+    const peakCapitalBase = Math.max(startBase, startBase + Math.max(0, -minCash));
+    const isOverBudgetLegacy = minCash < 0;
     const netSystemSpent = Math.max(0, budgetCap - cash);
     const safeRemainingCash = Math.max(0, deployableBudget - netSystemSpent);
 
@@ -442,6 +446,8 @@ export default function ClientDashboard({ user, t, isPaid }) {
       initCap: budgetCap,
       initialCostTotal,
       startBase,
+      peakCapitalBase,
+      isOverBudgetLegacy,
       reserveCash,
       reservePct,
       deployableBudget,
@@ -454,7 +460,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
       pnl: totalPnl,
       unrealPnl,
       realPnl,
-      ret: startBase > 0 ? (totalPnl / startBase) * 100 : 0,
+      ret: peakCapitalBase > 0 ? (totalPnl / peakCapitalBase) * 100 : 0,
       openPos,
     });
   }, [visibleOrders, signals, userConfig.risk_config]);
@@ -564,6 +570,30 @@ export default function ClientDashboard({ user, t, isPaid }) {
         {tab === "portfolio" && (
           !isPaid ? <Locked /> : portfolio ? (
             <>
+              {/* 舊紀錄超限提醒橫幅（未設防違約上限前的早期模擬單） */}
+              {portfolio.isOverBudgetLegacy && (
+                <div style={{
+                  display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem",
+                  background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)",
+                  borderRadius: "0.75rem", padding: "0.85rem 1.15rem", marginBottom: "1rem", fontSize: "0.82rem"
+                }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", lineHeight: 1.5 }}>
+                    <AlertCircle size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong>偵測到早期的無上限模擬委託紀錄：</strong>
+                      累積買進峰值曾達 <strong>NT$ {fmt(portfolio.peakCapitalBase)}</strong>（超出目前設定上限 NT$ {fmt(portfolio.startBase)}），已自動改以<strong>峰值實際投入本金</strong>為分母校正總報酬率。建議清除舊紀錄以新上限重新對帳。
+                    </span>
+                  </div>
+                  <button
+                    className="btn btn-outline"
+                    style={{ padding: "0.3rem 0.75rem", fontSize: "0.78rem", borderRadius: "0.5rem", borderColor: "#f59e0b", color: "#d97706", whiteSpace: "nowrap" }}
+                    onClick={handleClearMyOrders}
+                  >
+                    <Trash2 size={13} style={{ marginRight: 4 }} /> 清除舊模擬紀錄重新起算
+                  </button>
+                </div>
+              )}
+
               {/* 資產總覽數據卡 */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
                 <StatCard
@@ -576,7 +606,7 @@ export default function ClientDashboard({ user, t, isPaid }) {
                 <StatCard
                   label="累積損益 (Total PnL)"
                   value={`${portfolio.pnl >= 0 ? "+" : "-"}NT$ ${fmt(Math.abs(portfolio.pnl))}`}
-                  sub={`報酬率 ${fmtPct(portfolio.ret)}`}
+                  sub={`報酬率 ${fmtPct(portfolio.ret)}${portfolio.isOverBudgetLegacy ? '（以峰值投入基準計）' : ''}`}
                   color={portfolio.pnl >= 0 ? "#ef4444" : "#22c55e"}
                   icon={portfolio.pnl >= 0 ? <TrendingUp size={20}/> : <TrendingDown size={20}/>}
                 />
@@ -1210,7 +1240,15 @@ export default function ClientDashboard({ user, t, isPaid }) {
         {tab === "settings" && (
           <div style={{ maxWidth: 680 }}>
             {/* 1. 基本訂閱權限卡 */}
-            <h3 style={{ marginBottom: "1rem", fontSize: "1.1rem" }}>👤 帳戶訂閱與權限</h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
+              <h3 style={{ margin: 0, fontSize: "1.1rem" }}>👤 帳戶訂閱與權限</h3>
+              <span style={{
+                fontSize: "0.72rem", padding: "0.2rem 0.6rem", borderRadius: 999,
+                background: "rgba(59,130,246,0.1)", color: "var(--accent)", fontWeight: 600
+              }}>
+                UI v2.4 · 含資金上限與零股風控
+              </span>
+            </div>
             <div style={{ background: "var(--card-bg)", border: "1px solid var(--border)", borderRadius: "0.875rem", padding: "1.5rem", marginBottom: "1.5rem" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.25rem" }}>
                 {user.photoURL ? (
@@ -1257,206 +1295,12 @@ export default function ClientDashboard({ user, t, isPaid }) {
               </div>
             </div>
 
-            {/* 2. 永豐金證券 Shioaji API 串接與下單模式切換 */}
+            {/* 2. 資產金額上限（防違約交割）與現有持股銜接設定（置頂優先顯示） */}
             <h3 style={{ marginBottom: "1rem", fontSize: "1.1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <Zap size={20} color="var(--accent)" /> 永豐金證券 Shioaji API 交易模式與個人串接
-            </h3>
-
-            <div style={{ background: "var(--card-bg)", border: "1px solid var(--border)", borderRadius: "0.875rem", padding: "1.5rem" }}>
-              <form onSubmit={handleSaveTradingConfig}>
-                {/* 模式切換 */}
-                <div style={{ marginBottom: "1.5rem" }}>
-                  <label style={{ display: "block", fontSize: "0.88rem", fontWeight: 600, marginBottom: "0.6rem" }}>
-                    選擇自動下單模式：
-                  </label>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-                    <div
-                      onClick={() => setFormData(p => ({ ...p, trading_mode: 'simulation' }))}
-                      style={{
-                        padding: "1rem", borderRadius: "0.75rem", cursor: "pointer",
-                        border: formData.trading_mode === 'simulation' ? "2px solid #22c55e" : "1px solid var(--border)",
-                        background: formData.trading_mode === 'simulation' ? "rgba(34,197,94,0.08)" : "transparent",
-                        transition: "all 0.15s ease",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.3rem" }}>
-                        <span style={{ fontSize: "1.1rem" }}>🟢</span>
-                        <strong style={{ fontSize: "0.95rem", color: "#22c55e" }}>模擬交易模式</strong>
-                      </div>
-                      <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
-                        使用永豐金模擬撮合環境，零資金風險。可隨時清除紀錄並觀察模型自動產生的模擬單。
-                      </p>
-                    </div>
-
-                    <div
-                      onClick={() => setFormData(p => ({ ...p, trading_mode: 'live' }))}
-                      style={{
-                        padding: "1rem", borderRadius: "0.75rem", cursor: "pointer",
-                        border: formData.trading_mode === 'live' ? "2px solid #ef4444" : "1px solid var(--border)",
-                        background: formData.trading_mode === 'live' ? "rgba(239,68,68,0.08)" : "transparent",
-                        transition: "all 0.15s ease",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.3rem" }}>
-                        <span style={{ fontSize: "1.1rem" }}>🔴</span>
-                        <strong style={{ fontSize: "0.95rem", color: "#ef4444" }}>真實下單串接</strong>
-                      </div>
-                      <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
-                        綁定您個人的永豐金 API 金鑰，每日排程自動將策略訊號轉化為實盤委託送出！
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 憑證填寫區塊 */}
-                <div style={{
-                  padding: "1.25rem", borderRadius: "0.75rem",
-                  background: "rgba(128,128,128,0.04)", border: "1px solid var(--border)",
-                  marginBottom: "1.25rem"
-                }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                      <Key size={16} />
-                      <strong style={{ fontSize: "0.9rem" }}>個人 Shioaji 憑證設定</strong>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      style={{ padding: "0.2rem 0.6rem", fontSize: "0.75rem", borderRadius: "0.4rem" }}
-                      onClick={() => setShowSecrets(p => !p)}
-                    >
-                      {showSecrets ? "隱藏敏感資訊" : "顯示金鑰內容"}
-                    </button>
-                  </div>
-
-                  {/* API Key */}
-                  <div style={{ marginBottom: "0.85rem" }}>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
-                      Shioaji API Key：
-                    </label>
-                    <input
-                      type={showSecrets ? "text" : "password"}
-                      placeholder="請輸入永豐金 API Key"
-                      value={formData.shioaji_api_key}
-                      onChange={e => setFormData(p => ({ ...p, shioaji_api_key: e.target.value }))}
-                      style={{
-                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
-                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
-                        fontSize: "0.85rem", fontFamily: "monospace"
-                      }}
-                    />
-                  </div>
-
-                  {/* Secret Key */}
-                  <div style={{ marginBottom: "0.85rem" }}>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
-                      Shioaji Secret Key：
-                    </label>
-                    <input
-                      type={showSecrets ? "text" : "password"}
-                      placeholder="請輸入永豐金 Secret Key"
-                      value={formData.shioaji_secret_key}
-                      onChange={e => setFormData(p => ({ ...p, shioaji_secret_key: e.target.value }))}
-                      style={{
-                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
-                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
-                        fontSize: "0.85rem", fontFamily: "monospace"
-                      }}
-                    />
-                  </div>
-
-                  {/* 身分證字號 */}
-                  <div style={{ marginBottom: "0.85rem" }}>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
-                      開戶身分證字號 (Person ID)：
-                    </label>
-                    <input
-                      type={showSecrets ? "text" : "password"}
-                      placeholder="例如：A123456789 (啟動下單憑證時使用)"
-                      value={formData.person_id}
-                      onChange={e => setFormData(p => ({ ...p, person_id: e.target.value }))}
-                      style={{
-                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
-                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
-                        fontSize: "0.85rem", fontFamily: "monospace"
-                      }}
-                    />
-                  </div>
-
-                  {/* CA 憑證密碼 */}
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
-                      CA 憑證密碼 (CA Password)：
-                    </label>
-                    <input
-                      type={showSecrets ? "text" : "password"}
-                      placeholder="永豐金 CA 憑證保護密碼"
-                      value={formData.ca_password}
-                      onChange={e => setFormData(p => ({ ...p, ca_password: e.target.value }))}
-                      style={{
-                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
-                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
-                        fontSize: "0.85rem", fontFamily: "monospace"
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* 狀態訊息提示 */}
-                {configMsg && (
-                  <div style={{
-                    padding: "0.6rem 0.9rem", borderRadius: "0.5rem", fontSize: "0.82rem",
-                    background: configMsg.startsWith('✅') ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
-                    color: configMsg.startsWith('✅') ? "#22c55e" : "#ef4444",
-                    marginBottom: "1rem", fontWeight: 600
-                  }}>
-                    {configMsg}
-                  </div>
-                )}
-
-                {/* 按鈕群 */}
-                <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <button
-                    type="submit"
-                    className="btn btn-black"
-                    disabled={savingConfig}
-                    style={{ padding: "0.5rem 1.25rem", fontSize: "0.88rem", borderRadius: "0.5rem" }}
-                  >
-                    {savingConfig ? "儲存中..." : "💾 儲存並套用串接設定"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={handleResetCredentials}
-                    style={{ padding: "0.5rem 1rem", fontSize: "0.82rem", borderRadius: "0.5rem", color: "#ef4444", borderColor: "#ef4444" }}
-                  >
-                    🔄 清除個人金鑰並重置為模擬
-                  </button>
-                </div>
-              </form>
-
-              {/* 串接說明 */}
-              <div style={{
-                marginTop: "1.5rem", paddingTop: "1rem", borderTop: "1px solid var(--border)",
-                fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.7
-              }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginBottom: "0.35rem", fontWeight: 600, color: "var(--text)" }}>
-                  <Shield size={14} color="#22c55e" /> 串接指南與安全保證：
-                </div>
-                <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
-                  <li><strong>如何取得 API 金鑰：</strong> 請至永豐金證券官網申請 Python API 權限（<a href="https://sinotrade.github.io/" target="_blank" rel="noreferrer" style={{ color: "var(--accent)", textDecoration: "underline" }}>官方說明連結</a>）。</li>
-                  <li><strong>CA 憑證認證：</strong> 下載的 <code>Sinopac.pfx</code> 憑證檔請交由系統管理員配置於後端安全執行環境（<code>server/.env</code>），前端網頁不儲存亦不傳輸 <code>.pfx</code> 憑證本體。</li>
-                  <li><strong>隨時切換：</strong> 您可以隨時在此切換「模擬」或「真實下單」，若暫時想停止自動下單，切換為模擬模式即可，不會動用真實資金。</li>
-                </ul>
-              </div>
-            </div>
-
-            {/* 3. 資產金額上限（防違約交割）與現有持股銜接設定 */}
-            <h3 style={{ marginTop: "2rem", marginBottom: "1rem", fontSize: "1.1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
               <Shield size={20} color="#22c55e" /> 資金上限（防違約交割）與現有持股銜接
             </h3>
 
-            <div style={{ background: "var(--card-bg)", border: "1px solid var(--border)", borderRadius: "0.875rem", padding: "1.5rem", marginBottom: "1.5rem" }}>
+            <div style={{ background: "var(--card-bg)", border: "1px solid var(--border)", borderRadius: "0.875rem", padding: "1.5rem", marginBottom: "1.75rem" }}>
               <form onSubmit={handleSaveRiskConfig}>
                 {/* 資金上限與防違約參數 */}
                 <div style={{ marginBottom: "1.5rem" }}>
@@ -1669,6 +1513,200 @@ export default function ClientDashboard({ user, t, isPaid }) {
                   {savingRisk ? "儲存中..." : "🛡️ 儲存資金上限與持股銜接設定"}
                 </button>
               </form>
+            </div>
+
+            {/* 3. 永豐金證券 Shioaji API 串接與下單模式切換 */}
+            <h3 style={{ marginBottom: "1rem", fontSize: "1.1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Zap size={20} color="var(--accent)" /> 永豐金證券 Shioaji API 交易模式與個人串接
+            </h3>
+
+            <div style={{ background: "var(--card-bg)", border: "1px solid var(--border)", borderRadius: "0.875rem", padding: "1.5rem" }}>
+              <form onSubmit={handleSaveTradingConfig}>
+                {/* 模式切換 */}
+                <div style={{ marginBottom: "1.5rem" }}>
+                  <label style={{ display: "block", fontSize: "0.88rem", fontWeight: 600, marginBottom: "0.6rem" }}>
+                    選擇自動下單模式：
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                    <div
+                      onClick={() => setFormData(p => ({ ...p, trading_mode: 'simulation' }))}
+                      style={{
+                        padding: "1rem", borderRadius: "0.75rem", cursor: "pointer",
+                        border: formData.trading_mode === 'simulation' ? "2px solid #22c55e" : "1px solid var(--border)",
+                        background: formData.trading_mode === 'simulation' ? "rgba(34,197,94,0.08)" : "transparent",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.3rem" }}>
+                        <span style={{ fontSize: "1.1rem" }}>🟢</span>
+                        <strong style={{ fontSize: "0.95rem", color: "#22c55e" }}>模擬交易模式</strong>
+                      </div>
+                      <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                        使用永豐金模擬撮合環境，零資金風險。可隨時清除紀錄並觀察模型自動產生的模擬單。
+                      </p>
+                    </div>
+
+                    <div
+                      onClick={() => setFormData(p => ({ ...p, trading_mode: 'live' }))}
+                      style={{
+                        padding: "1rem", borderRadius: "0.75rem", cursor: "pointer",
+                        border: formData.trading_mode === 'live' ? "2px solid #ef4444" : "1px solid var(--border)",
+                        background: formData.trading_mode === 'live' ? "rgba(239,68,68,0.08)" : "transparent",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.3rem" }}>
+                        <span style={{ fontSize: "1.1rem" }}>🔴</span>
+                        <strong style={{ fontSize: "0.95rem", color: "#ef4444" }}>真實下單串接</strong>
+                      </div>
+                      <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                        綁定您個人的永豐金 API 金鑰，每日排程自動將策略訊號轉化為實盤委託送出！
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 憑證填寫區塊 */}
+                <div style={{
+                  padding: "1.25rem", borderRadius: "0.75rem",
+                  background: "rgba(128,128,128,0.04)", border: "1px solid var(--border)",
+                  marginBottom: "1.25rem"
+                }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                      <Key size={16} />
+                      <strong style={{ fontSize: "0.9rem" }}>個人 Shioaji 憑證設定</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ padding: "0.2rem 0.6rem", fontSize: "0.75rem", borderRadius: "0.4rem" }}
+                      onClick={() => setShowSecrets(p => !p)}
+                    >
+                      {showSecrets ? "隱藏敏感資訊" : "顯示金鑰內容"}
+                    </button>
+                  </div>
+
+                  {/* API Key */}
+                  <div style={{ marginBottom: "0.85rem" }}>
+                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
+                      Shioaji API Key：
+                    </label>
+                    <input
+                      type={showSecrets ? "text" : "password"}
+                      placeholder="請輸入永豐金 API Key"
+                      value={formData.shioaji_api_key}
+                      onChange={e => setFormData(p => ({ ...p, shioaji_api_key: e.target.value }))}
+                      style={{
+                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
+                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
+                        fontSize: "0.85rem", fontFamily: "monospace"
+                      }}
+                    />
+                  </div>
+
+                  {/* Secret Key */}
+                  <div style={{ marginBottom: "0.85rem" }}>
+                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
+                      Shioaji Secret Key：
+                    </label>
+                    <input
+                      type={showSecrets ? "text" : "password"}
+                      placeholder="請輸入永豐金 Secret Key"
+                      value={formData.shioaji_secret_key}
+                      onChange={e => setFormData(p => ({ ...p, shioaji_secret_key: e.target.value }))}
+                      style={{
+                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
+                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
+                        fontSize: "0.85rem", fontFamily: "monospace"
+                      }}
+                    />
+                  </div>
+
+                  {/* 身分證字號 */}
+                  <div style={{ marginBottom: "0.85rem" }}>
+                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
+                      開戶身分證字號 (Person ID)：
+                    </label>
+                    <input
+                      type={showSecrets ? "text" : "password"}
+                      placeholder="例如：A123456789 (啟動下單憑證時使用)"
+                      value={formData.person_id}
+                      onChange={e => setFormData(p => ({ ...p, person_id: e.target.value }))}
+                      style={{
+                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
+                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
+                        fontSize: "0.85rem", fontFamily: "monospace"
+                      }}
+                    />
+                  </div>
+
+                  {/* CA 憑證密碼 */}
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.3rem" }}>
+                      CA 憑證密碼 (CA Password)：
+                    </label>
+                    <input
+                      type={showSecrets ? "text" : "password"}
+                      placeholder="永豐金 CA 憑證保護密碼"
+                      value={formData.ca_password}
+                      onChange={e => setFormData(p => ({ ...p, ca_password: e.target.value }))}
+                      style={{
+                        width: "100%", padding: "0.5rem 0.75rem", borderRadius: "0.5rem",
+                        border: "1px solid var(--border)", background: "var(--card-bg)", color: "inherit",
+                        fontSize: "0.85rem", fontFamily: "monospace"
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* 狀態訊息提示 */}
+                {configMsg && (
+                  <div style={{
+                    padding: "0.6rem 0.9rem", borderRadius: "0.5rem", fontSize: "0.82rem",
+                    background: configMsg.startsWith('✅') ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
+                    color: configMsg.startsWith('✅') ? "#22c55e" : "#ef4444",
+                    marginBottom: "1rem", fontWeight: 600
+                  }}>
+                    {configMsg}
+                  </div>
+                )}
+
+                {/* 按鈕群 */}
+                <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="submit"
+                    className="btn btn-black"
+                    disabled={savingConfig}
+                    style={{ padding: "0.5rem 1.25rem", fontSize: "0.88rem", borderRadius: "0.5rem" }}
+                  >
+                    {savingConfig ? "儲存中..." : "💾 儲存並套用串接設定"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={handleResetCredentials}
+                    style={{ padding: "0.5rem 1rem", fontSize: "0.82rem", borderRadius: "0.5rem", color: "#ef4444", borderColor: "#ef4444" }}
+                  >
+                    🔄 清除個人金鑰並重置為模擬
+                  </button>
+                </div>
+              </form>
+
+              {/* 串接說明 */}
+              <div style={{
+                marginTop: "1.5rem", paddingTop: "1rem", borderTop: "1px solid var(--border)",
+                fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.7
+              }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginBottom: "0.35rem", fontWeight: 600, color: "var(--text)" }}>
+                  <Shield size={14} color="#22c55e" /> 串接指南與安全保證：
+                </div>
+                <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
+                  <li><strong>如何取得 API 金鑰：</strong> 請至永豐金證券官網申請 Python API 權限（<a href="https://sinotrade.github.io/" target="_blank" rel="noreferrer" style={{ color: "var(--accent)", textDecoration: "underline" }}>官方說明連結</a>）。</li>
+                  <li><strong>CA 憑證認證：</strong> 下載的 <code>Sinopac.pfx</code> 憑證檔請交由系統管理員配置於後端安全執行環境（<code>server/.env</code>），前端網頁不儲存亦不傳輸 <code>.pfx</code> 憑證本體。</li>
+                  <li><strong>隨時切換：</strong> 您可以隨時在此切換「模擬」或「真實下單」，若暫時想停止自動下單，切換為模擬模式即可，不會動用真實資金。</li>
+                </ul>
+              </div>
             </div>
           </div>
         )}

@@ -99,8 +99,8 @@ GitHub Pages（公開前端）
 2. **券商委託層（Sim Orders）**：
    - 記錄於 Firestore `sim_orders/`
    - 實際送往永豐金 Shioaji API 撮合主機之委託，包含專屬單號（Order ID）與即時狀態（`PendingSubmit`、`Failed` 等）。
-   - **持倉對帳防呆升級**：前端「投資組合對帳」已全面排除 `Failed` 與 `Blocked_Risk` 委託，僅將券商受理之有效委託與「現有銜接持股」納入持倉與損益試算。
-   - **單位與零股換算標準**：支援台股整張（`Common` = 1,000 股）與盤中零股（`IntradayOdd` = 1~999 股），模擬與實盤投資組合上限皆可直接於「帳號設定」自訂。
+   - **持倉對帳防呆升級**：前端「投資組合對帳」已全面排除 `Failed` 與 `Blocked_Risk` 委託，僅將券商受理之有效委託與「現有銜接持股」納入持倉與損益試算；若存在早期無上限模擬單導致投入金額超出目前本金上限，會自動以**峰值實際投入本金（`peakCapitalBase`）**為分母校正總報酬率（並於頁面提示一鍵清除重置），避免報酬率失真放大。
+   - **單位與零股換算標準**：支援台股整張（`Common` = 1,000 股）與盤中零股（`IntradayOdd` = 1~999 股），模擬與實盤投資組合上限皆可直接於「帳號設定」自訂（更新前端部署後若未見新版設定，請按 `Ctrl+Shift+R` 強制清除瀏覽器快取）。
 
 ---
 
@@ -274,6 +274,38 @@ cd server && python run_simulation.py --market ALL --dry-run
 
 ---
 
+## 換電腦 / 異機遷移部署指南（可以直接 `git pull` 嗎？）
+
+**答案：只做 `git clone` / `git pull` 無法直接運行交易後端！**
+為了保護商業機密、個人身分證字號、永豐金憑證與 API 金鑰，`.gitignore` 已將核心後端與機密檔完全排除於 Git 之外，因此 `git pull` 只會同步公開的前端網頁（`frontend/`）與說明文件（`README.md`）。
+
+**移至新電腦的標準步驟：**
+1. **拉取公開程式碼與安裝依賴**：
+   ```bash
+   git clone https://github.com/awesomerex09/leviathan-trading.git
+   cd leviathan-trading
+   pip install -r server/requirements.txt   # 若 server/ 尚未複製，待步驟 2 完成後執行
+   ```
+2. **離線安全複製本機私密檔案（建議使用加密隨身碟／本機內網，勿透過公開雲端）**：
+   將原電腦下列未追蹤的目錄與檔案原封不動複製到新電腦相同專案結構中：
+   - `server/`（含 `run_simulation.py`、`lvis_strategy.py`、`risk_guard.py`、`firebase_client.py`、`.env`、`serviceAccountKey.json`、`Sinopac.pfx`）
+   - 根目錄 `v6.txt`、`list.txt`、`run_tw_scan.bat`、`run_us_scan.bat`、`run_check_system.bat`
+3. **更新 `.bat` 檔案中的路徑**：
+   檢查 `run_tw_scan.bat`、`run_us_scan.bat`、`run_check_system.bat` 內的 Python 執行檔路徑與專案資料夾路徑是否符合新電腦的使用者名稱與磁碟位置。
+4. **演練驗證**：
+   ```cmd
+   cd server
+   python test_risk_guard.py
+   python run_simulation.py --market ALL --dry-run
+   ```
+5. **在新電腦重新建立 Windows 工作排程器（Task Scheduler）**：
+   - 建立 `LVIS_TW_DailyStockScan`（每日 **13:25** 執行 `run_tw_scan.bat`，勾選 `WakeToRun=true`、`StartWhenAvailable=true`，取消電池限制）
+   - 建立 `LVIS_US_DailyStockScan`（每日 **05:15** 執行 `run_us_scan.bat`，同上設定）
+6. **停用舊電腦排程（極重要！）**：
+   遷移完成並確認新電腦正常運行後，務必將舊電腦上的兩個 `LVIS_*` 排程任務停用或刪除，避免兩台電腦同時重複下單。
+
+---
+
 ## 安全機制
 
 ### Firestore Security Rules
@@ -312,4 +344,4 @@ cd server && python run_simulation.py --market ALL --dry-run
 
 ---
 
-*Last updated: 2026-12-02*
+*Last updated: 2026-12-05*
